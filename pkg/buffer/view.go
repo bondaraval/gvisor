@@ -57,7 +57,23 @@ type View struct {
 // NewView creates a new view with capacity at least as big as cap. It is
 // analogous to make([]byte, 0, cap).
 func NewView(cap int) *View {
-	c := newChunk(cap)
+	c := newChunk(cap, true)
+	v := viewPool.Get().(*View)
+	*v = View{chunk: c}
+	return v
+}
+
+// newViewForReaderWrite returns a view with capacity cap for immediate filling
+// via io.Writer (e.g. io.Copy into the view). Pooled backing is not zeroed; the
+// caller must complete the write before other code observes the view.
+func newViewForReaderWrite(cap int) *View {
+	if cap < 0 {
+		panic("negative cap")
+	}
+	if cap == 0 {
+		return NewView(0)
+	}
+	c := newChunk(cap, false)
 	v := viewPool.Get().(*View)
 	*v = View{chunk: c}
 	return v
@@ -71,12 +87,28 @@ func NewViewSize(size int) *View {
 	return v
 }
 
+// newViewSizeUninitialized is like NewViewSize but does not zero pooled
+// backing memory. The caller must write every byte in [0, size) before other
+// code can observe the view (same goroutine is fine).
+func newViewSizeUninitialized(size int) *View {
+	if size < 0 {
+		panic("negative size")
+	}
+	if size == 0 {
+		return NewViewSize(0)
+	}
+	c := newChunk(size, false)
+	v := viewPool.Get().(*View)
+	*v = View{chunk: c, write: size}
+	return v
+}
+
 // NewViewWithData creates a new view and initializes it with data. This
 // function should be used with caution to avoid unnecessary []byte allocations.
 // When in doubt use NewWithView to maximize chunk reuse in production
 // environments.
 func NewViewWithData(data []byte) *View {
-	c := newChunk(len(data))
+	c := newChunk(len(data), false)
 	v := viewPool.Get().(*View)
 	*v = View{chunk: c}
 	v.Write(data)
@@ -335,7 +367,7 @@ func (v *View) growCap(n int) {
 	}
 	defer v.chunk.DecRef()
 	old := v.AsSlice()
-	v.chunk = newChunk(v.Capacity() + n)
+	v.chunk = newChunk(v.Capacity()+n, false)
 	copy(v.chunk.data, old)
 	v.read = 0
 	v.write = len(old)

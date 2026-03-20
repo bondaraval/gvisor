@@ -78,16 +78,23 @@ type chunk struct {
 	data []byte
 }
 
-func newChunk(size int) *chunk {
+// newChunk returns a pooled or heap-allocated chunk. If clearData is true,
+// pooled backing memory is zeroed first — required when unread bytes could be
+// exposed (e.g. NewView followed by Grow without writes). If false, the caller
+// must initialize every byte that becomes visible (immediate copy/Write).
+func newChunk(size int, clearData bool) *chunk {
 	var c *chunk
 	if size > MaxChunkSize {
 		c = &chunk{
 			data: make([]byte, size),
 		}
+		// Heap slices are zero-initialized; nothing to clear.
 	} else {
 		pool := getChunkPool(size)
 		c = pool.Get().(*chunk)
-		clear(c.data)
+		if clearData {
+			clear(c.data)
+		}
 	}
 	c.InitRefs()
 	return c
@@ -107,7 +114,7 @@ func (c *chunk) DecRef() {
 }
 
 func (c *chunk) Clone() *chunk {
-	cpy := newChunk(len(c.data))
+	cpy := newChunk(len(c.data), false)
 	copy(cpy.data, c.data)
 	return cpy
 }

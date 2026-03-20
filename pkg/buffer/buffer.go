@@ -347,7 +347,7 @@ func (b *Buffer) PullUp(offset, length int) (View, bool) {
 	}
 
 	// Merge the buffers.
-	merged := NewViewSize(totLen)
+	merged := newViewSizeUninitialized(totLen)
 	off := 0
 	for n := v; n != nil && off < totLen; {
 		merged.WriteAt(n.AsSlice(), off)
@@ -513,7 +513,7 @@ func (b *Buffer) WriteFromReaderAndLimitedReader(r io.Reader, count int64, lr *i
 		if vsize > MaxChunkSize {
 			vsize = MaxChunkSize
 		}
-		v := NewView(int(vsize))
+		v := newViewForReaderWrite(int(vsize))
 		lr.R = r
 		lr.N = vsize
 		n, err := io.Copy(v, lr)

@@ -368,6 +368,36 @@ func (pk *PacketBuffer) headerView(typ headerType) buffer.View {
 	return v
 }
 
+// headerSlice returns a read-only header slice.
+//
+// Fast path: if the requested header already resides in a single view, return
+// it directly without forcing PullUp (which may trigger copy-on-write on shared
+// chunks). Fallback to PullUp preserves previous behavior when data spans
+// multiple views.
+func (pk *PacketBuffer) headerSlice(typ headerType) []byte {
+	h := &pk.headers[typ]
+	if h.length == 0 {
+		return nil
+	}
+	offset := pk.headerOffsetOf(typ)
+	var direct []byte
+	pk.buf.SubApply(offset, h.length, func(v *buffer.View) {
+		if direct != nil || v.Size() < h.length {
+			return
+		}
+		s := v.AsSlice()
+		direct = s[:h.length]
+	})
+	if direct != nil {
+		return direct
+	}
+	v, ok := pk.buf.PullUp(offset, h.length)
+	if !ok {
+		panic("PullUp failed")
+	}
+	return v.AsSlice()
+}
+
 // Clone makes a semi-deep copy of pk. The underlying packet payload is
 // shared. Hence, no modifications is done to underlying packet payload.
 func (pk *PacketBuffer) Clone() *PacketBuffer {
@@ -502,8 +532,7 @@ func (h PacketHeader) View() *buffer.View {
 // should not be modified if the underlying packet could be shared, cloned, or
 // borrowed.
 func (h PacketHeader) Slice() []byte {
-	view := h.pk.headerView(h.typ)
-	return view.AsSlice()
+	return h.pk.headerSlice(h.typ)
 }
 
 // Push pushes size bytes in the front of its residing packet, and returns the
